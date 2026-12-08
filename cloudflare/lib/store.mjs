@@ -183,37 +183,52 @@ export function getOwnerIds(env) {
   return String(env.OWNER_TELEGRAM_IDS || "").split(",").map((v) => v.trim()).filter(Boolean);
 }
 
-export async function isTelegramAdmin(env, telegramUserId) {
+export const ADMIN_ROLES = ["coordinator", "sanchalak"];
+
+export async function getAdminRole(env, telegramUserId) {
   const id = String(telegramUserId);
   if (getOwnerIds(env).includes(id)) {
-    return true;
+    return "coordinator";
   }
-  return Boolean(await queryFirst(env, "SELECT telegram_id FROM admins WHERE telegram_id = ?", id));
+  const row = await queryFirst(env, "SELECT role FROM admins WHERE telegram_id = ?", id);
+  return row ? row.role : null;
+}
+
+export async function isTelegramAdmin(env, telegramUserId) {
+  return Boolean(await getAdminRole(env, telegramUserId));
 }
 
 export async function listAdmins(env) {
   const rows = await queryAll(env, "SELECT * FROM admins ORDER BY created_at");
-  const owners = getOwnerIds(env).map((id) => ({ telegramId: id, name: "Owner", isOwner: true }));
+  const owners = getOwnerIds(env).map((id) => ({ telegramId: id, name: "Owner", role: "coordinator", isOwner: true }));
   return [
     ...owners,
     ...rows.filter((row) => !owners.some((o) => o.telegramId === row.telegram_id)).map((row) => ({
       telegramId: row.telegram_id,
       name: row.name,
+      role: row.role,
       isOwner: false
     }))
   ];
 }
 
-export async function addAdmin(env, telegramId, name, addedBy) {
+export async function addAdmin(env, telegramId, name, role, addedBy) {
   const id = String(telegramId || "").trim();
   if (!/^\d{5,15}$/.test(id)) {
     throw new Error("Enter a valid numeric Telegram ID.");
   }
+  if (!ADMIN_ROLES.includes(role)) {
+    throw new Error("Choose a valid role.");
+  }
+  if (getOwnerIds(env).includes(id)) {
+    throw new Error("The owner's role cannot be changed.");
+  }
   await execute(
     env,
-    "INSERT OR REPLACE INTO admins (telegram_id, name, added_by) VALUES (?, ?, ?)",
+    "INSERT OR REPLACE INTO admins (telegram_id, name, role, added_by) VALUES (?, ?, ?, ?)",
     id,
     String(name || "").trim(),
+    role,
     addedBy
   );
 }

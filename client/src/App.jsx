@@ -356,7 +356,7 @@ function App() {
   const [loading, setLoading] = useState(Boolean(getStoredToken()));
   const [loggingIn, setLoggingIn] = useState(false);
   const [adminState, setAdminState] = useState({ admins: [], canManage: false });
-  const [adminForm, setAdminForm] = useState({ telegramId: "", name: "" });
+  const [adminForm, setAdminForm] = useState({ telegramId: "", name: "", role: "sanchalak" });
   const [loginError, setLoginError] = useState("");
   const [overview, setOverview] = useState(null);
   const [attendanceOverview, setAttendanceOverview] = useState(emptyAttendanceOverview);
@@ -594,8 +594,19 @@ function App() {
     event.preventDefault();
     try {
       setAdminState(await apiFetch("/admins", token, { method: "POST", body: JSON.stringify(adminForm) }));
-      setAdminForm({ telegramId: "", name: "" });
+      setAdminForm({ telegramId: "", name: "", role: "sanchalak" });
       setStatusMessage("Admin added.");
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  }
+
+  async function changeAdminRole(admin) {
+    try {
+      setAdminState(await apiFetch("/admins", token, {
+        method: "POST",
+        body: JSON.stringify({ telegramId: admin.telegramId, name: admin.name, role: admin.role === "coordinator" ? "sanchalak" : "coordinator" })
+      }));
     } catch (error) {
       setErrorMessage(error.message);
     }
@@ -1577,9 +1588,17 @@ function App() {
                     <p>Telegram ID: {admin.telegramId}</p>
                   </div>
                   <div className="person-meta">
-                    {admin.isOwner
-                      ? <span className="badge badge--warm">Owner</span>
-                      : adminState.canManage && <button type="button" className="ghost" onClick={() => removeAdminById(admin.telegramId)}>Remove</button>}
+                    <span className={`badge ${admin.role === "coordinator" ? "badge--warm" : ""}`}>
+                      {admin.role === "coordinator" ? "Kishore Coordinator" : "Kishore Sanchalak"}{admin.isOwner ? " (Owner)" : ""}
+                    </span>
+                    {!admin.isOwner && adminState.canManage && (
+                      <>
+                        <button type="button" className="ghost" onClick={() => changeAdminRole(admin)}>
+                          Make {admin.role === "coordinator" ? "Sanchalak" : "Coordinator"}
+                        </button>
+                        <button type="button" className="ghost ghost--danger" onClick={() => removeAdminById(admin.telegramId)}>Remove</button>
+                      </>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1594,9 +1613,16 @@ function App() {
                     <input inputMode="numeric" value={adminForm.telegramId} onChange={(e) => setAdminForm({ ...adminForm, telegramId: e.target.value })} required />
                     <small>Numeric ID. They can get it by messaging @userinfobot on Telegram.</small>
                   </label>
+                  <label>
+                    Role
+                    <select value={adminForm.role} onChange={(e) => setAdminForm({ ...adminForm, role: e.target.value })}>
+                      <option value="sanchalak">Kishore Sanchalak</option>
+                      <option value="coordinator">Kishore Coordinator (can manage admins)</option>
+                    </select>
+                  </label>
                   <button type="submit" className="primary">Add admin</button>
                 </form>
-              ) : <p>Only the owner can add or remove admins.</p>}
+              ) : <p>Only a Kishore Coordinator can add or remove admins.</p>}
             </div>
           </section>
         )}

@@ -11,7 +11,11 @@ import {
 } from "./lib/helpers.mjs";
 import {
   buildAttendanceCsv,
+  addAdmin,
+  getOwnerIds,
   isTelegramAdmin,
+  listAdmins,
+  removeAdmin,
   getAttendanceOverview,
   getAttendanceSessionByToken,
   getAttendanceWeek,
@@ -533,8 +537,41 @@ async function routeApi(request, env, url) {
     return jsonResponse({ token: await createAuthToken(env, `tg:${user.id}`) });
   }
 
-  if (!(await requireAuth(request, env))) {
+  const auth = await requireAuth(request, env);
+  if (!auth) {
     return unauthorized();
+  }
+  const telegramSubject = typeof auth.sub === "string" && auth.sub.startsWith("tg:") ? auth.sub.slice(3) : null;
+  if (telegramSubject && !(await isTelegramAdmin(env, telegramSubject))) {
+    return unauthorized();
+  }
+  const isOwner = !telegramSubject || getOwnerIds(env).includes(telegramSubject);
+
+  if (pathname === "/api/admins" && method === "GET") {
+    return jsonResponse({ admins: await listAdmins(env), canManage: isOwner });
+  }
+  if (pathname === "/api/admins" && method === "POST") {
+    if (!isOwner) {
+      return errorResponse(new Error("Only the owner can add admins."), 403);
+    }
+    const body = await readJson(request);
+    try {
+      await addAdmin(env, body.telegramId, body.name, telegramSubject || "password");
+    } catch (error) {
+      return errorResponse(error);
+    }
+    return jsonResponse({ admins: await listAdmins(env), canManage: true }, { status: 201 });
+  }
+  const adminIdMatch = pathname.match(/^\/api\/admins\/(\d+)$/);
+  if (adminIdMatch && method === "DELETE") {
+    if (!isOwner) {
+      return errorResponse(new Error("Only the owner can remove admins."), 403);
+    }
+    if (getOwnerIds(env).includes(adminIdMatch[1])) {
+      return errorResponse(new Error("The owner cannot be removed."), 400);
+    }
+    await removeAdmin(env, adminIdMatch[1]);
+    return jsonResponse({ admins: await listAdmins(env), canManage: true });
   }
 
   if (pathname === "/api/bootstrap" && method === "GET") {

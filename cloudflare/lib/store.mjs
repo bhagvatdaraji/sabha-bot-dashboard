@@ -179,18 +179,47 @@ export async function getCoordinator(env) {
   return mapPerson(await queryFirst(env, "SELECT * FROM people WHERE is_coordinator = 1 LIMIT 1"));
 }
 
+export function getOwnerIds(env) {
+  return String(env.OWNER_TELEGRAM_IDS || "").split(",").map((v) => v.trim()).filter(Boolean);
+}
+
 export async function isTelegramAdmin(env, telegramUserId) {
   const id = String(telegramUserId);
-  const extra = String(env.ADMIN_TELEGRAM_IDS || "").split(",").map((v) => v.trim()).filter(Boolean);
-  if (extra.includes(id)) {
+  if (getOwnerIds(env).includes(id)) {
     return true;
   }
-  const row = await queryFirst(
+  return Boolean(await queryFirst(env, "SELECT telegram_id FROM admins WHERE telegram_id = ?", id));
+}
+
+export async function listAdmins(env) {
+  const rows = await queryAll(env, "SELECT * FROM admins ORDER BY created_at");
+  const owners = getOwnerIds(env).map((id) => ({ telegramId: id, name: "Owner", isOwner: true }));
+  return [
+    ...owners,
+    ...rows.filter((row) => !owners.some((o) => o.telegramId === row.telegram_id)).map((row) => ({
+      telegramId: row.telegram_id,
+      name: row.name,
+      isOwner: false
+    }))
+  ];
+}
+
+export async function addAdmin(env, telegramId, name, addedBy) {
+  const id = String(telegramId || "").trim();
+  if (!/^\d{5,15}$/.test(id)) {
+    throw new Error("Enter a valid numeric Telegram ID.");
+  }
+  await execute(
     env,
-    "SELECT id FROM people WHERE telegram_chat_id = ? AND active = 1 AND (is_admin = 1 OR is_coordinator = 1) LIMIT 1",
-    id
+    "INSERT OR REPLACE INTO admins (telegram_id, name, added_by) VALUES (?, ?, ?)",
+    id,
+    String(name || "").trim(),
+    addedBy
   );
-  return Boolean(row);
+}
+
+export async function removeAdmin(env, telegramId) {
+  await execute(env, "DELETE FROM admins WHERE telegram_id = ?", String(telegramId));
 }
 
 export async function createPerson(env, input) {

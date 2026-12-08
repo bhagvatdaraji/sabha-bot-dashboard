@@ -41,19 +41,23 @@ export async function createAuthToken(env, subject = "admin") {
 }
 
 export async function verifyAuthToken(token, env) {
+  return Boolean(await getTokenPayload(token, env));
+}
+
+export async function getTokenPayload(token, env) {
   if (!token || !env.AUTH_SIGNING_SECRET) {
-    return false;
+    return null;
   }
 
   const [payloadSegment, signatureSegment] = token.split(".");
   if (!payloadSegment || !signatureSegment) {
-    return false;
+    return null;
   }
 
   const expected = await sign(payloadSegment, env.AUTH_SIGNING_SECRET);
   const actual = decodeBase64Url(signatureSegment);
   if (actual.length !== expected.length) {
-    return false;
+    return null;
   }
 
   let mismatch = 0;
@@ -61,11 +65,11 @@ export async function verifyAuthToken(token, env) {
     mismatch |= actual[index] ^ expected[index];
   }
   if (mismatch !== 0) {
-    return false;
+    return null;
   }
 
   const payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(payloadSegment)));
-  return payload.exp > Math.floor(Date.now() / 1000);
+  return payload.exp > Math.floor(Date.now() / 1000) ? payload : null;
 }
 
 export async function verifyTelegramInitData(initData, env, maxAgeSeconds = 60 * 60 * 24) {
@@ -121,5 +125,5 @@ export async function verifyTelegramInitData(initData, env, maxAgeSeconds = 60 *
 export async function requireAuth(request, env) {
   const authHeader = request.headers.get("Authorization") || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  return verifyAuthToken(token, env);
+  return getTokenPayload(token, env);
 }

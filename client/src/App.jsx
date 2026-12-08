@@ -13,8 +13,7 @@ const emptyPerson = {
   center: "",
   telegramChatId: "",
   active: true,
-  isCoordinator: false,
-  isAdmin: false
+  isCoordinator: false
 };
 
 const emptyWeek = {
@@ -60,7 +59,8 @@ const TABS = {
   planner: "planner",
   history: "history",
   attendance: "attendance",
-  summary: "summary"
+  summary: "summary",
+  admins: "admins"
 };
 
 function getStoredToken() {
@@ -246,10 +246,6 @@ function PersonForm({ form, onChange, onSubmit, submitLabel }) {
         <input type="checkbox" checked={form.isCoordinator} onChange={(e) => onChange("isCoordinator", e.target.checked)} />
         Kishore coordinator
       </label>
-      <label className="toggle">
-        <input type="checkbox" checked={form.isAdmin} onChange={(e) => onChange("isAdmin", e.target.checked)} />
-        Admin panel access (via Telegram /admin)
-      </label>
       <button type="submit" className="primary">{submitLabel}</button>
     </form>
   );
@@ -358,6 +354,8 @@ function App() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(Boolean(getStoredToken()));
   const [loggingIn, setLoggingIn] = useState(false);
+  const [adminState, setAdminState] = useState({ admins: [], canManage: false });
+  const [adminForm, setAdminForm] = useState({ telegramId: "", name: "" });
   const [loginError, setLoginError] = useState("");
   const [overview, setOverview] = useState(null);
   const [attendanceOverview, setAttendanceOverview] = useState(emptyAttendanceOverview);
@@ -583,6 +581,37 @@ function App() {
     }));
   }
 
+  async function loadAdmins() {
+    try {
+      setAdminState(await apiFetch("/admins", token));
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  }
+
+  async function addAdminSubmit(event) {
+    event.preventDefault();
+    try {
+      setAdminState(await apiFetch("/admins", token, { method: "POST", body: JSON.stringify(adminForm) }));
+      setAdminForm({ telegramId: "", name: "" });
+      setStatusMessage("Admin added.");
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  }
+
+  async function removeAdminById(telegramId) {
+    if (!window.confirm("Remove this admin?")) {
+      return;
+    }
+    try {
+      setAdminState(await apiFetch(`/admins/${telegramId}`, token, { method: "DELETE" }));
+      setStatusMessage("Admin removed.");
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  }
+
   async function handleLogin(event) {
     event.preventDefault();
     setLoggingIn(true);
@@ -652,8 +681,7 @@ function App() {
       center: person.center,
       telegramChatId: person.telegramChatId || "",
       active: person.active,
-      isCoordinator: person.isCoordinator,
-      isAdmin: person.isAdmin
+      isCoordinator: person.isCoordinator
     });
   }
 
@@ -1003,6 +1031,9 @@ function App() {
         <button type="button" className={`tab-button ${activeTab === TABS.summary ? "tab-button--active" : ""}`} onClick={() => setActiveTab(TABS.summary)}>
           Sabha Summary
         </button>
+        <button type="button" className={`tab-button ${activeTab === TABS.admins ? "tab-button--active" : ""}`} onClick={() => { setActiveTab(TABS.admins); loadAdmins(); }}>
+          Admins
+        </button>
       </nav>
 
       {(statusMessage || errorMessage) && (
@@ -1043,7 +1074,6 @@ function App() {
                     </div>
                     <div className="person-meta">
                       {person.isCoordinator && <span className="badge badge--warm">Coordinator</span>}
-                      {person.isAdmin && <span className="badge badge--warm">Admin</span>}
                       {person.telegramChatId ? <span className="badge badge--success">Linked</span> : <span className="badge">Not linked</span>}
                     </div>
                     <div className="row-actions">
@@ -1518,6 +1548,44 @@ function App() {
                   </button>
                 ))}
               </div>
+            </div>
+          </section>
+        )}
+
+        {activeTab === TABS.admins && (
+          <section className="tab-panel">
+            <div className="panel form-grid">
+              <div className="panel-header">
+                <h3>Admin access</h3>
+                <p>Only these Telegram IDs can open the dashboard from Telegram.</p>
+              </div>
+              {adminState.admins.map((admin) => (
+                <div key={admin.telegramId} className="person-row">
+                  <div>
+                    <strong>{admin.name || "Admin"}</strong>
+                    <p>Telegram ID: {admin.telegramId}</p>
+                  </div>
+                  <div className="person-meta">
+                    {admin.isOwner
+                      ? <span className="badge badge--warm">Owner</span>
+                      : adminState.canManage && <button type="button" className="ghost" onClick={() => removeAdminById(admin.telegramId)}>Remove</button>}
+                  </div>
+                </div>
+              ))}
+              {adminState.canManage ? (
+                <form className="form-grid" onSubmit={addAdminSubmit}>
+                  <label>
+                    Name (optional)
+                    <input value={adminForm.name} onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })} />
+                  </label>
+                  <label>
+                    Telegram ID
+                    <input inputMode="numeric" value={adminForm.telegramId} onChange={(e) => setAdminForm({ ...adminForm, telegramId: e.target.value })} required />
+                    <small>Numeric ID. They can get it by messaging @userinfobot on Telegram.</small>
+                  </label>
+                  <button type="submit" className="primary">Add admin</button>
+                </form>
+              ) : <p>Only the owner can add or remove admins.</p>}
             </div>
           </section>
         )}

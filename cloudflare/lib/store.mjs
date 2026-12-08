@@ -1584,3 +1584,27 @@ export async function buildScheduleData(env, sabhaWeekId) {
     }
   };
 }
+
+export async function listWeekHeaders(env, limit = 30) {
+  return (await queryAll(
+    env,
+    "SELECT id, sabha_date, sabha_time FROM sabha_weeks ORDER BY sabha_date DESC, sabha_time DESC, id DESC LIMIT ?",
+    limit
+  )).map((row) => ({ id: row.id, sabhaDate: row.sabha_date, sabhaTime: row.sabha_time }));
+}
+
+export async function reassignAssignment(env, assignmentId, personId) {
+  await execute(
+    env,
+    `UPDATE assignments
+     SET person_id = ?, placeholder_name = NULL,
+         confirmed_at = NULL, declined_at = NULL, decline_reason = NULL,
+         follow_up_sent_at = NULL, sent_at = NULL, send_count = 0, needs_resend = 0,
+         telegram_message_id = NULL, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    personId,
+    assignmentId
+  );
+  await logConfirmationEvent(env, assignmentId, "reassigned", "Reassigned via Telegram admin");
+  return getAssignmentById(env, assignmentId);
+}

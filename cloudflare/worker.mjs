@@ -1,3 +1,4 @@
+import { handleAdminCallback, handleAdminCommand, handleAdminText, sendRoleAttachments, syncAdminCommands } from "./lib/adminbot.mjs";
 import { buildScheduleXlsx } from "./lib/xlsx.mjs";
 import { createAuthToken, requireAuth, verifyTelegramInitData } from "./lib/auth.mjs";
 import {
@@ -170,18 +171,7 @@ async function sendAssignments(env, sabhaWeekId) {
       }
       const response = await sendAssignmentMessage(env, assignment, sabhaWeek);
       await markAssignmentSent(env, assignment.id, response.message_id);
-      const attachmentErrors = [];
-      for (const attachment of await getAttachmentsForRole(env, sabhaWeekId, assignment.roleId)) {
-        try {
-          const object = await env.BUCKET.get(attachment.r2Key);
-          if (!object) {
-            throw new Error("file missing");
-          }
-          await sendBinaryDocument(env, assignment.telegramChatId, attachment.fileName, await object.arrayBuffer(), attachment.contentType);
-        } catch (error) {
-          attachmentErrors.push(`${attachment.fileName}: ${error.message}`);
-        }
-      }
+      const attachmentErrors = (await sendRoleAttachments(env, sabhaWeekId, assignment.roleId, assignment.telegramChatId)).errors;
       results.push({ assignmentId: assignment.id, ok: true, ...(attachmentErrors.length ? { attachmentErrors } : {}) });
     } catch (error) {
       results.push({ assignmentId: assignment.id, ok: false, error: error.message });
@@ -376,6 +366,10 @@ async function processRegistrationMessage(env, message, session) {
 
 async function processCallbackQuery(env, callbackQuery) {
   const data = callbackQuery.data || "";
+  if (data.startsWith("a:")) {
+    await handleAdminCallback(env, callbackQuery, { sendSabhaSummary });
+    return;
+  }
   const assignmentId = Number(data.split(":")[1]);
   const assignment = await getAssignmentById(env, assignmentId);
   if (!assignment) {
@@ -437,7 +431,18 @@ async function handleTelegramWebhook(request, env) {
     const session = await getBotSession(env, update.message.chat.id);
 
     if (update.message.text?.startsWith("/start")) {
+      if (await isTelegramAdmin(env, update.message.from?.id ?? update.message.chat.id)) {
+        await syncAdminCommands(env, update.message.from?.id ?? update.message.chat.id, true);
+      }
       await processStartCommand(env, update.message);
+      return jsonResponse({ ok: true });
+    }
+
+    if (update.message.text?.startsWith("/") && await handleAdminCommand(env, update.message)) {
+      return jsonResponse({ ok: true });
+    }
+
+    if (session?.state?.startsWith("admin_") && await handleAdminText(env, update.message, session, { sendSabhaSummary })) {
       return jsonResponse({ ok: true });
     }
 
@@ -445,7 +450,8 @@ async function handleTelegramWebhook(request, env) {
       if (!(await isTelegramAdmin(env, update.message.from?.id ?? update.message.chat.id))) {
         await sendDirectMessage(env, update.message.chat.id, "Sorry, you don't have admin access. Ask the coordinator to enable it for you.");
       } else {
-        await sendDirectMessage(env, update.message.chat.id, "Jay Swaminarayan. Tap below to open the Kishore Sabha admin panel.", {
+        await syncAdminCommands(env, update.message.from?.id ?? update.message.chat.id, true);
+        await sendDirectMessage(env, update.message.chat.id, "Jay Swaminarayan. Tap below to open the Kishore Sabha admin panel, or use /menu for quick actions here in the chat.", {
           reply_markup: telegramReplyMarkup([[{ text: "Open admin panel", web_app: { url: dashboardUrl(env) } }]])
         });
       }
@@ -578,6 +584,7 @@ async function routeApi(request, env, url) {
     const body = await readJson(request);
     try {
       await addAdmin(env, body.telegramId, body.name, body.role, telegramSubject || "password");
+      await syncAdminCommands(env, body.telegramId, true);
     } catch (error) {
       return errorResponse(error);
     }
@@ -592,6 +599,7 @@ async function routeApi(request, env, url) {
       return errorResponse(new Error("The owner cannot be removed."), 400);
     }
     await removeAdmin(env, adminIdMatch[1]);
+    await syncAdminCommands(env, adminIdMatch[1], false);
     return jsonResponse({ admins: await listAdmins(env), canManage: true, role: adminRole });
   }
 

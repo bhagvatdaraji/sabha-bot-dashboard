@@ -1,7 +1,7 @@
 import { telegramReplyMarkup } from "./helpers.mjs";
 
 function botUrl(env, method) {
-  return `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`;
+  return `${env.TELEGRAM_API_BASE || "https://api.telegram.org"}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`;
 }
 
 export async function telegramRequest(env, method, payload) {

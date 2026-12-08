@@ -207,7 +207,7 @@ function StatCard({ label, value, tone = "default" }) {
   );
 }
 
-function PersonForm({ form, onChange, onSubmit, submitLabel }) {
+function PersonForm({ form, onChange, onSubmit, submitLabel, onCancel }) {
   return (
     <form className="panel form-grid" onSubmit={onSubmit}>
       <h3>{submitLabel}</h3>
@@ -247,6 +247,7 @@ function PersonForm({ form, onChange, onSubmit, submitLabel }) {
         Kishore coordinator
       </label>
       <button type="submit" className="primary">{submitLabel}</button>
+      {onCancel && <button type="button" className="ghost" onClick={onCancel}>Cancel editing</button>}
     </form>
   );
 }
@@ -683,6 +684,15 @@ function App() {
       active: person.active,
       isCoordinator: person.isCoordinator
     });
+    setErrorMessage("");
+    setStatusMessage(`Editing ${person.firstName} ${person.lastName}. Make changes in the form and tap Update Member.`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function cancelEditPerson() {
+    setEditingPersonId(null);
+    setPersonForm(emptyPerson);
+    setStatusMessage("");
   }
 
   async function handleGenerateLink(personId) {
@@ -1057,6 +1067,7 @@ function App() {
               onChange={updatePersonForm}
               onSubmit={handlePersonSubmit}
               submitLabel={editingPersonId ? "Update Member" : "Add Member"}
+              onCancel={editingPersonId ? cancelEditPerson : undefined}
             />
 
             <div className="panel">

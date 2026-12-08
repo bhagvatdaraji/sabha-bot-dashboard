@@ -13,7 +13,8 @@ const emptyPerson = {
   center: "",
   telegramChatId: "",
   active: true,
-  isCoordinator: false
+  isCoordinator: false,
+  isAdmin: false
 };
 
 const emptyWeek = {
@@ -245,6 +246,10 @@ function PersonForm({ form, onChange, onSubmit, submitLabel }) {
         <input type="checkbox" checked={form.isCoordinator} onChange={(e) => onChange("isCoordinator", e.target.checked)} />
         Kishore coordinator
       </label>
+      <label className="toggle">
+        <input type="checkbox" checked={form.isAdmin} onChange={(e) => onChange("isAdmin", e.target.checked)} />
+        Admin panel access (via Telegram /admin)
+      </label>
       <button type="submit" className="primary">{submitLabel}</button>
     </form>
   );
@@ -474,6 +479,23 @@ function App() {
   }
 
   useEffect(() => {
+    const initData = window.Telegram?.WebApp?.initData;
+    if (token || !initData) {
+      return;
+    }
+    window.Telegram.WebApp.ready();
+    window.Telegram.WebApp.expand?.();
+    setLoggingIn(true);
+    apiFetch("/auth/telegram", "", { method: "POST", body: JSON.stringify({ initData }) })
+      .then((data) => {
+        localStorage.setItem(TOKEN_KEY, data.token);
+        setToken(data.token);
+      })
+      .catch((error) => setLoginError(error.message))
+      .finally(() => setLoggingIn(false));
+  }, []);
+
+  useEffect(() => {
     if (token) {
       loadBootstrap(token);
     }
@@ -630,7 +652,8 @@ function App() {
       center: person.center,
       telegramChatId: person.telegramChatId || "",
       active: person.active,
-      isCoordinator: person.isCoordinator
+      isCoordinator: person.isCoordinator,
+      isAdmin: person.isAdmin
     });
   }
 
@@ -1020,6 +1043,7 @@ function App() {
                     </div>
                     <div className="person-meta">
                       {person.isCoordinator && <span className="badge badge--warm">Coordinator</span>}
+                      {person.isAdmin && <span className="badge badge--warm">Admin</span>}
                       {person.telegramChatId ? <span className="badge badge--success">Linked</span> : <span className="badge">Not linked</span>}
                     </div>
                     <div className="row-actions">

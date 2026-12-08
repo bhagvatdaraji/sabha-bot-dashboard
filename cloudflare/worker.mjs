@@ -1,4 +1,4 @@
-import { createAuthToken, requireAuth } from "./lib/auth.mjs";
+import { createAuthToken, requireAuth, verifyTelegramInitData } from "./lib/auth.mjs";
 import {
   addCorsHeaders,
   ALLOWED_CENTERS,
@@ -6,10 +6,12 @@ import {
   dayjs,
   jsonResponse,
   telegramKeyboard,
-  telegramRemoveKeyboard
+  telegramRemoveKeyboard,
+  telegramReplyMarkup
 } from "./lib/helpers.mjs";
 import {
   buildAttendanceCsv,
+  isTelegramAdmin,
   getAttendanceOverview,
   getAttendanceSessionByToken,
   getAttendanceWeek,
@@ -415,6 +417,17 @@ async function handleTelegramWebhook(request, env) {
       return jsonResponse({ ok: true });
     }
 
+    if (update.message.text?.trim().split(/[\s@]/)[0] === "/admin") {
+      if (!(await isTelegramAdmin(env, update.message.from?.id ?? update.message.chat.id))) {
+        await sendDirectMessage(env, update.message.chat.id, "Sorry, you don't have admin access. Ask the coordinator to enable it for you.");
+      } else {
+        await sendDirectMessage(env, update.message.chat.id, "Jay Swaminarayan. Tap below to open the Kishore Sabha admin panel.", {
+          reply_markup: telegramReplyMarkup([[{ text: "Open admin panel", web_app: { url: dashboardUrl(env) } }]])
+        });
+      }
+      return jsonResponse({ ok: true });
+    }
+
     if (update.message.text?.startsWith("/register")) {
       await saveBotSession(env, update.message.chat.id, "register_first_name", {});
       await sendDirectMessage(env, update.message.chat.id, "Jay Swaminarayan. What is your first name?");
@@ -483,6 +496,10 @@ async function runScheduledJobs(controller, env) {
   }
 }
 
+function dashboardUrl(env) {
+  return env.DASHBOARD_URL || `${env.GITHUB_PAGES_ORIGIN}/sabha-bot-dashboard/`;
+}
+
 async function routeApi(request, env, url) {
   const { pathname } = url;
   const method = request.method;
@@ -502,6 +519,18 @@ async function routeApi(request, env, url) {
     }
     const token = await createAuthToken(env);
     return jsonResponse({ token });
+  }
+
+  if (pathname === "/api/auth/telegram" && method === "POST") {
+    const body = await readJson(request);
+    const user = await verifyTelegramInitData(body.initData, env);
+    if (!user?.id) {
+      return errorResponse(new Error("Telegram sign-in could not be verified."), 401);
+    }
+    if (!(await isTelegramAdmin(env, user.id))) {
+      return errorResponse(new Error("Your Telegram account does not have admin access."), 403);
+    }
+    return jsonResponse({ token: await createAuthToken(env, `tg:${user.id}`) });
   }
 
   if (!(await requireAuth(request, env))) {

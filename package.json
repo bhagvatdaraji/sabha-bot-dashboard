@@ -11,6 +11,7 @@
     "deploy:worker": "wrangler deploy",
     "d1:migrate": "wrangler d1 migrations apply kishore_sabha",
     "set:webhook": "node scripts/set-telegram-webhook.mjs",
+    "set:menu": "node scripts/set-telegram-menu.mjs",
     "export:seed": "node scripts/export-sqlite-to-d1-seed.js",
     "test": "node --test server/src/**/*.test.js"
   },

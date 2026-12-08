@@ -7,6 +7,7 @@ TIMEZONE = "America/Los_Angeles"
 ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,https://bhagvatdaraji.github.io"
 GITHUB_PAGES_ORIGIN = "https://bhagvatdaraji.github.io"
 BOT_USERNAME = "sfkishorebot"
+DASHBOARD_URL = "https://bhagvatdaraji.github.io/sabha-bot-dashboard/"
 
 [[d1_databases]]
 binding = "DB"

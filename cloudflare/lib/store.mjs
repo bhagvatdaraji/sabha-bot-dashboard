@@ -24,6 +24,7 @@ function mapPerson(row) {
     telegramUsername: row.telegram_username,
     active: Boolean(row.active),
     isCoordinator: Boolean(row.is_coordinator),
+    isAdmin: Boolean(row.is_admin),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -178,6 +179,20 @@ export async function getCoordinator(env) {
   return mapPerson(await queryFirst(env, "SELECT * FROM people WHERE is_coordinator = 1 LIMIT 1"));
 }
 
+export async function isTelegramAdmin(env, telegramUserId) {
+  const id = String(telegramUserId);
+  const extra = String(env.ADMIN_TELEGRAM_IDS || "").split(",").map((v) => v.trim()).filter(Boolean);
+  if (extra.includes(id)) {
+    return true;
+  }
+  const row = await queryFirst(
+    env,
+    "SELECT id FROM people WHERE telegram_chat_id = ? AND active = 1 AND (is_admin = 1 OR is_coordinator = 1) LIMIT 1",
+    id
+  );
+  return Boolean(row);
+}
+
 export async function createPerson(env, input) {
   const telegramChatId = input.telegramChatId ? String(input.telegramChatId).trim() : null;
   const existing = await queryFirst(env, "SELECT id FROM people WHERE bkms_id = ?", input.bkmsId);
@@ -192,15 +207,16 @@ export async function createPerson(env, input) {
   const result = await execute(
     env,
     `INSERT INTO people (
-      first_name, last_name, bkms_id, center, telegram_chat_id, active, is_coordinator, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+      first_name, last_name, bkms_id, center, telegram_chat_id, active, is_coordinator, is_admin, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
     input.firstName,
     input.lastName,
     input.bkmsId,
     input.center,
     telegramChatId,
     input.active ? 1 : 0,
-    input.isCoordinator ? 1 : 0
+    input.isCoordinator ? 1 : 0,
+    input.isAdmin ? 1 : 0
   );
 
   return getPersonById(env, Number(result.meta.last_row_id));
@@ -217,7 +233,7 @@ export async function updatePerson(env, id, input) {
     `UPDATE people
      SET first_name = ?, last_name = ?, bkms_id = ?, center = ?,
          telegram_chat_id = ?, telegram_username = CASE WHEN ? IS NULL THEN NULL ELSE telegram_username END,
-         active = ?, is_coordinator = ?, updated_at = CURRENT_TIMESTAMP
+         active = ?, is_coordinator = ?, is_admin = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`,
     input.firstName,
     input.lastName,
@@ -227,6 +243,7 @@ export async function updatePerson(env, id, input) {
     telegramChatId,
     input.active ? 1 : 0,
     input.isCoordinator ? 1 : 0,
+    input.isAdmin ? 1 : 0,
     id
   );
 

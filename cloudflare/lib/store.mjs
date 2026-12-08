@@ -336,11 +336,12 @@ export async function updateTemplate(env, roleId, templateText) {
 export async function createSabhaWeek(env, input) {
   const result = await execute(
     env,
-    `INSERT INTO sabha_weeks (sabha_date, sabha_time, notes, status, updated_at)
-     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+    `INSERT INTO sabha_weeks (sabha_date, sabha_time, notes, theme, status, updated_at)
+     VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
     input.sabhaDate,
     input.sabhaTime,
     input.notes || "",
+    input.theme || "",
     input.status || "scheduled"
   );
   return getSabhaWeekById(env, Number(result.meta.last_row_id));
@@ -350,11 +351,12 @@ export async function updateSabhaWeek(env, id, input) {
   await execute(
     env,
     `UPDATE sabha_weeks
-     SET sabha_date = ?, sabha_time = ?, notes = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+     SET sabha_date = ?, sabha_time = ?, notes = ?, theme = ?, status = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`,
     input.sabhaDate,
     input.sabhaTime,
     input.notes || "",
+    input.theme || "",
     input.status || "scheduled",
     id
   );
@@ -362,6 +364,11 @@ export async function updateSabhaWeek(env, id, input) {
 }
 
 export async function deleteSabhaWeek(env, id) {
+  const attachments = await queryAll(env, "SELECT r2_key FROM attachments WHERE sabha_week_id = ?", id);
+  for (const attachment of attachments) {
+    await env.BUCKET?.delete(attachment.r2_key);
+  }
+  await execute(env, "DELETE FROM attachments WHERE sabha_week_id = ?", id);
   const assignments = await queryAll(env, "SELECT id FROM assignments WHERE sabha_week_id = ?", id);
   for (const assignment of assignments) {
     await execute(env, "DELETE FROM confirmation_events WHERE assignment_id = ?", assignment.id);
@@ -527,8 +534,10 @@ export async function getSabhaWeekById(env, id) {
     sabhaDate: week.sabha_date,
     sabhaTime: week.sabha_time,
     notes: week.notes,
+    theme: week.theme || "",
     status: week.status,
     assignments,
+    attachments: await getAttachmentsForWeek(env, id),
     summary: summary ? {
       ...summary,
       sendHistory: await getSabhaSummarySendHistory(env, id)
@@ -1493,4 +1502,85 @@ export async function markSabhaSummarySent(env, sabhaWeekId, telegramMessageId) 
   }
 
   return getSabhaSummaryByWeekId(env, sabhaWeekId);
+}
+
+function mapAttachment(row) {
+  return {
+    id: row.id,
+    sabhaWeekId: row.sabha_week_id,
+    roleId: row.role_id,
+    fileName: row.file_name,
+    contentType: row.content_type,
+    size: row.size,
+    r2Key: row.r2_key
+  };
+}
+
+export async function getAttachmentsForWeek(env, sabhaWeekId) {
+  return (await queryAll(env, "SELECT * FROM attachments WHERE sabha_week_id = ? ORDER BY id", sabhaWeekId))
+    .map(mapAttachment)
+    .map(({ r2Key, ...rest }) => rest);
+}
+
+export async function getAttachmentById(env, id) {
+  const row = await queryFirst(env, "SELECT * FROM attachments WHERE id = ?", id);
+  return row ? mapAttachment(row) : null;
+}
+
+export async function getAttachmentsForRole(env, sabhaWeekId, roleId) {
+  return (await queryAll(env, "SELECT * FROM attachments WHERE sabha_week_id = ? AND role_id = ? ORDER BY id", sabhaWeekId, roleId))
+    .map(mapAttachment);
+}
+
+export async function createAttachment(env, { sabhaWeekId, roleId, fileName, contentType, size, r2Key }) {
+  const result = await execute(
+    env,
+    "INSERT INTO attachments (sabha_week_id, role_id, file_name, content_type, size, r2_key) VALUES (?, ?, ?, ?, ?, ?)",
+    sabhaWeekId,
+    roleId,
+    fileName,
+    contentType,
+    size,
+    r2Key
+  );
+  return getAttachmentById(env, Number(result.meta.last_row_id));
+}
+
+export async function deleteAttachment(env, id) {
+  const attachment = await getAttachmentById(env, id);
+  if (!attachment) {
+    return;
+  }
+  await env.BUCKET?.delete(attachment.r2Key);
+  await execute(env, "DELETE FROM attachments WHERE id = ?", id);
+}
+
+export async function buildScheduleData(env, sabhaWeekId) {
+  const week = await getSabhaWeekById(env, sabhaWeekId);
+  if (!week) {
+    return null;
+  }
+  const attachments = await queryAll(env, "SELECT * FROM attachments WHERE sabha_week_id = ? ORDER BY id", sabhaWeekId);
+  const rows = week.assignments.map((assignment) => {
+    const isNa = !assignment.personId && (assignment.placeholderName || "").trim().toUpperCase() === "N/A";
+    const files = attachments.filter((item) => item.role_id === assignment.roleId).map((item) => item.file_name);
+    return {
+      topic: assignment.roleName,
+      time: "N/A",
+      title: files.join("\n"),
+      presenter: isNa ? "N/A" : assignment.personName
+    };
+  });
+  const date = dayjs(week.sabhaDate);
+  const day = date.date();
+  const suffix = day % 100 >= 11 && day % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[day % 10] || "th");
+  return {
+    week,
+    schedule: {
+      dateLabel: `${date.format("MMMM")} ${day}${suffix}, ${date.format("YYYY")}`,
+      theme: week.theme || "",
+      rows,
+      totalTime: "N/A"
+    }
+  };
 }

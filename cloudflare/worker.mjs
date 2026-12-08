@@ -1,3 +1,4 @@
+import { buildScheduleXlsx } from "./lib/xlsx.mjs";
 import { createAuthToken, requireAuth, verifyTelegramInitData } from "./lib/auth.mjs";
 import {
   addCorsHeaders,
@@ -12,6 +13,11 @@ import {
 import {
   buildAttendanceCsv,
   addAdmin,
+  buildScheduleData,
+  createAttachment,
+  deleteAttachment,
+  getAttachmentById,
+  getAttachmentsForRole,
   getAdminRole,
   getOwnerIds,
   isTelegramAdmin,
@@ -78,6 +84,7 @@ import {
   sendAssignmentMessage,
   sendDirectMessage,
   sendGroupMessage,
+  sendBinaryDocument,
   sendTextDocument,
   telegramRequest
 } from "./lib/telegram.mjs";
@@ -163,7 +170,19 @@ async function sendAssignments(env, sabhaWeekId) {
       }
       const response = await sendAssignmentMessage(env, assignment, sabhaWeek);
       await markAssignmentSent(env, assignment.id, response.message_id);
-      results.push({ assignmentId: assignment.id, ok: true });
+      const attachmentErrors = [];
+      for (const attachment of await getAttachmentsForRole(env, sabhaWeekId, assignment.roleId)) {
+        try {
+          const object = await env.BUCKET.get(attachment.r2Key);
+          if (!object) {
+            throw new Error("file missing");
+          }
+          await sendBinaryDocument(env, assignment.telegramChatId, attachment.fileName, await object.arrayBuffer(), attachment.contentType);
+        } catch (error) {
+          attachmentErrors.push(`${attachment.fileName}: ${error.message}`);
+        }
+      }
+      results.push({ assignmentId: assignment.id, ok: true, ...(attachmentErrors.length ? { attachmentErrors } : {}) });
     } catch (error) {
       results.push({ assignmentId: assignment.id, ok: false, error: error.message });
     }
@@ -675,6 +694,77 @@ async function routeApi(request, env, url) {
   if (weekMatch && method === "DELETE") {
     await deleteSabhaWeek(env, Number(weekMatch[1]));
     return new Response(null, { status: 204 });
+  }
+
+  const attachmentUploadMatch = pathname.match(/^\/api\/sabha-weeks\/(\d+)\/roles\/(\d+)\/attachments$/);
+  if (attachmentUploadMatch && method === "POST") {
+    if (!env.BUCKET) {
+      return errorResponse(new Error("File storage is not set up yet."), 500);
+    }
+    const weekId = Number(attachmentUploadMatch[1]);
+    const roleId = Number(attachmentUploadMatch[2]);
+    if (!(await getSabhaWeekById(env, weekId))) {
+      return notFound();
+    }
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!file || typeof file === "string") {
+      return errorResponse(new Error("Choose a PDF or image to attach."));
+    }
+    const name = String(file.name || "attachment").replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 150);
+    const isAllowed = file.type === "application/pdf" || file.type.startsWith("image/") || /\.(pdf|jpe?g|png|heic|heif|webp|gif)$/i.test(name);
+    if (!isAllowed) {
+      return errorResponse(new Error("Only PDF or image files can be attached."));
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      return errorResponse(new Error("File is too large. The limit is 15 MB."));
+    }
+    const contentType = file.type || (name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
+    const r2Key = `weeks/${weekId}/${crypto.randomUUID()}-${name}`;
+    await env.BUCKET.put(r2Key, file.stream(), { httpMetadata: { contentType } });
+    const attachment = await createAttachment(env, { sabhaWeekId: weekId, roleId, fileName: name, contentType, size: file.size, r2Key });
+    const { r2Key: _omit, ...publicAttachment } = attachment;
+    return jsonResponse(publicAttachment, { status: 201 });
+  }
+
+  const attachmentMatch = pathname.match(/^\/api\/attachments\/(\d+)$/);
+  if (attachmentMatch && method === "GET") {
+    const attachment = await getAttachmentById(env, Number(attachmentMatch[1]));
+    const object = attachment && env.BUCKET ? await env.BUCKET.get(attachment.r2Key) : null;
+    if (!object) {
+      return notFound();
+    }
+    return new Response(object.body, {
+      headers: {
+        "Content-Type": attachment.contentType,
+        "Content-Disposition": `inline; filename="${encodeURIComponent(attachment.fileName)}"`
+      }
+    });
+  }
+  if (attachmentMatch && method === "DELETE") {
+    await deleteAttachment(env, Number(attachmentMatch[1]));
+    return new Response(null, { status: 204 });
+  }
+
+  const scheduleMatch = pathname.match(/^\/api\/sabha-weeks\/(\d+)\/schedule\.xlsx$/);
+  if (scheduleMatch && (method === "GET" || method === "POST")) {
+    const data = await buildScheduleData(env, Number(scheduleMatch[1]));
+    if (!data) {
+      return notFound();
+    }
+    const bytes = buildScheduleXlsx(data.schedule);
+    const fileName = `Sabha Schedule ${data.week.sabhaDate}.xlsx`;
+    const contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    if (method === "POST") {
+      if (!telegramSubject) {
+        return errorResponse(new Error("Open the dashboard from Telegram to receive the file there."));
+      }
+      await sendBinaryDocument(env, telegramSubject, fileName, bytes, contentType, `Sabha schedule for ${data.schedule.dateLabel}`);
+      return jsonResponse({ ok: true });
+    }
+    return new Response(bytes, {
+      headers: { "Content-Type": contentType, "Content-Disposition": `attachment; filename="${fileName}"` }
+    });
   }
 
   const weekAssignmentsMatch = pathname.match(/^\/api\/sabha-weeks\/(\d+)\/assignments$/);

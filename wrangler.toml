@@ -16,6 +16,10 @@ database_name = "kishore_sabha"
 database_id = "f1a80217-ec6f-464c-9621-70d6891d5af5"
 migrations_dir = "cloudflare/migrations"
 
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "kishore-sabha-files"
+
 [observability.logs]
 enabled = true
 

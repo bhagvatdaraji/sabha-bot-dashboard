@@ -89,3 +89,19 @@ export async function answerCallbackQuery(env, callbackQueryId, text) {
     text
   });
 }
+
+export async function sendBinaryDocument(env, chatId, fileName, bytes, contentType, caption = "") {
+  const form = new FormData();
+  form.set("chat_id", String(chatId));
+  if (caption) {
+    form.set("caption", caption);
+  }
+  form.set("document", new Blob([bytes], { type: contentType }), fileName);
+
+  const response = await fetch(botUrl(env, "sendDocument"), { method: "POST", body: form });
+  const data = await response.json();
+  if (!response.ok || !data.ok) {
+    throw new Error(data.description || "Telegram sendDocument failed.");
+  }
+  return data.result;
+}

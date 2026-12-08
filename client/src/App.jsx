@@ -20,10 +20,20 @@ const emptyWeek = {
   sabhaDate: "",
   sabhaTime: "16:30",
   notes: "",
+  theme: "",
   status: "scheduled"
 };
 
 const PLACEHOLDER_OPTION = "__placeholder__";
+const NA_OPTION = "__na__";
+
+function isNaAssignment(assignment) {
+  return !assignment?.personId && (assignment?.placeholderName || "").trim().toUpperCase() === "N/A";
+}
+
+function formatFileSize(bytes) {
+  return bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 const emptyDmState = {
   personId: "",
@@ -96,6 +106,9 @@ async function apiFetch(path, token, options = {}) {
 }
 
 function getAssignmentSendLabel(assignment) {
+  if (isNaAssignment(assignment)) {
+    return "N/A (none this week)";
+  }
   if (assignment.placeholderName && !assignment.personId) {
     return "Placeholder only";
   }
@@ -252,7 +265,7 @@ function PersonForm({ form, onChange, onSubmit, submitLabel, onCancel }) {
   );
 }
 
-function AssignmentEditor({ roles, people, assignments, onChange }) {
+function AssignmentEditor({ roles, people, assignments, onChange, attachments = [], canAttach, onUpload, onRemoveAttachment, onOpenAttachment }) {
   const assignedCount = roles.filter((role) => {
     const assignment = assignments[role.id];
     return assignment?.personId || assignment?.placeholderName?.trim();
@@ -272,9 +285,12 @@ function AssignmentEditor({ roles, people, assignments, onChange }) {
           const assignment = assignments[role.id] || {};
           const selectValue = assignment.personId
             ? String(assignment.personId)
-            : assignment.isPlaceholder
-              ? PLACEHOLDER_OPTION
-              : "";
+            : isNaAssignment(assignment)
+              ? NA_OPTION
+              : assignment.isPlaceholder
+                ? PLACEHOLDER_OPTION
+                : "";
+          const roleAttachments = attachments.filter((item) => item.roleId === role.id);
           return (
             <div key={role.id} className="assignment-row">
               <div>
@@ -283,10 +299,16 @@ function AssignmentEditor({ roles, people, assignments, onChange }) {
               <select
                 value={selectValue}
                 onChange={(e) => {
+                  if (e.target.value === NA_OPTION) {
+                    onChange(role.id, "isPlaceholder", true);
+                    onChange(role.id, "personId", "");
+                    onChange(role.id, "placeholderName", "N/A");
+                    return;
+                  }
                   if (e.target.value === PLACEHOLDER_OPTION) {
                     onChange(role.id, "isPlaceholder", true);
                     onChange(role.id, "personId", "");
-                    onChange(role.id, "placeholderName", assignment.placeholderName || "");
+                    onChange(role.id, "placeholderName", isNaAssignment(assignment) ? "" : assignment.placeholderName || "");
                     return;
                   }
                   onChange(role.id, "isPlaceholder", false);
@@ -301,6 +323,7 @@ function AssignmentEditor({ roles, people, assignments, onChange }) {
                   </option>
                 ))}
                 <option value={PLACEHOLDER_OPTION}>Write placeholder name</option>
+                <option value={NA_OPTION}>N/A (none this week)</option>
               </select>
               {selectValue === PLACEHOLDER_OPTION && (
                 <input
@@ -315,11 +338,36 @@ function AssignmentEditor({ roles, people, assignments, onChange }) {
                 value={assignment.customMessage || ""}
                 onChange={(e) => onChange(role.id, "customMessage", e.target.value)}
               />
+              <div className="attachment-box">
+                {roleAttachments.map((file) => (
+                  <div key={file.id} className="attachment-item">
+                    <button type="button" className="link-button" onClick={() => onOpenAttachment(file)}>
+                      {file.fileName}
+                    </button>
+                    <small>{formatFileSize(file.size)}</small>
+                    <button type="button" className="ghost ghost--danger" onClick={() => onRemoveAttachment(file)}>Remove</button>
+                  </div>
+                ))}
+                <label className={`ghost attachment-add ${canAttach ? "" : "attachment-add--disabled"}`}>
+                  {canAttach ? "+ Attach PDF or image (optional)" : "Save the Sabha week to attach files"}
+                  <input
+                    type="file"
+                    accept="application/pdf,image/*"
+                    multiple
+                    hidden
+                    disabled={!canAttach}
+                    onChange={(e) => {
+                      onUpload(role.id, Array.from(e.target.files || []));
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
               <div className="assignment-status">
                 <span className={`badge ${assignment.needsResend ? "badge--warm" : assignment.sendCount > 1 ? "badge--accent" : ""}`}>
                   {getAssignmentSendLabel(assignment)}
                 </span>
-                {assignment.placeholderName && <span className="badge badge--outline">Placeholder</span>}
+                {assignment.placeholderName && !isNaAssignment(assignment) && <span className="badge badge--outline">Placeholder</span>}
                 {assignment.confirmedAt && <span className="badge badge--success">Confirmed</span>}
                 {assignment.declinedAt && <span className="badge badge--danger">Can't do it</span>}
                 {assignment.followUpSentAt && <span className="badge badge--accent">Follow-up sent</span>}
@@ -445,6 +493,7 @@ function App() {
           sabhaDate: activeWeek.sabhaDate,
           sabhaTime: activeWeek.sabhaTime,
           notes: activeWeek.notes || "",
+          theme: activeWeek.theme || "",
           status: activeWeek.status
         });
         hydrateSummary(activeWeek);
@@ -774,6 +823,77 @@ function App() {
     }
   }
 
+  async function refreshCurrentWeekFiles() {
+    const refreshed = await apiFetch(`/sabha-weeks/${currentWeek.id}`, token);
+    setCurrentWeek((current) => (current ? { ...current, attachments: refreshed.attachments } : current));
+    setHistory((current) => current.map((week) => (week.id === refreshed.id ? { ...week, attachments: refreshed.attachments } : week)));
+  }
+
+  async function handleUploadAttachments(roleId, files) {
+    if (!currentWeek?.id || !files.length) {
+      return;
+    }
+    setErrorMessage("");
+    try {
+      for (const file of files) {
+        const form = new FormData();
+        form.append("file", file);
+        await apiFetch(`/sabha-weeks/${currentWeek.id}/roles/${roleId}/attachments`, token, { method: "POST", body: form });
+      }
+      await refreshCurrentWeekFiles();
+      setStatusMessage(`${files.length} file${files.length === 1 ? "" : "s"} attached.`);
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  }
+
+  async function handleRemoveAttachment(file) {
+    if (!window.confirm(`Remove ${file.fileName}?`)) {
+      return;
+    }
+    try {
+      await apiFetch(`/attachments/${file.id}`, token, { method: "DELETE" });
+      await refreshCurrentWeekFiles();
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  }
+
+  async function handleOpenAttachment(file) {
+    try {
+      const response = await fetch(`${API_BASE}/attachments/${file.id}`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!response.ok) {
+        throw new Error("Could not open that file.");
+      }
+      window.open(URL.createObjectURL(await response.blob()), "_blank");
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  }
+
+  async function handleDownloadSchedule(week) {
+    setErrorMessage("");
+    try {
+      if (window.Telegram?.WebApp?.initData) {
+        await apiFetch(`/sabha-weeks/${week.id}/schedule.xlsx`, token, { method: "POST" });
+        setStatusMessage("Excel schedule sent to your Telegram chat.");
+        return;
+      }
+      const response = await fetch(`${API_BASE}/sabha-weeks/${week.id}/schedule.xlsx`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!response.ok) {
+        throw new Error("Could not create the Excel schedule.");
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Sabha Schedule ${week.sabhaDate}.xlsx`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  }
+
   async function handleSendAssignments(weekId = currentWeek?.id) {
     if (!weekId) {
       setErrorMessage("Create and save a Sabha week first.");
@@ -785,11 +905,12 @@ function App() {
         body: JSON.stringify({})
       });
       const failed = result.results.filter((item) => !item.ok);
+      const fileProblems = result.results.flatMap((item) => item.attachmentErrors || []);
       const sentCount = result.results.filter((item) => item.ok).length;
       setStatusMessage(
         failed.length
           ? `${sentCount} assignment message${sentCount === 1 ? "" : "s"} sent. Some failed: ${failed.map((item) => item.error).join("; ")}`
-          : `${sentCount} assignment message${sentCount === 1 ? "" : "s"} sent.`
+          : `${sentCount} assignment message${sentCount === 1 ? "" : "s"} sent.${fileProblems.length ? ` Some files failed: ${fileProblems.join("; ")}` : ""}`
       );
       await loadBootstrap();
     } catch (error) {
@@ -1166,13 +1287,27 @@ function App() {
                 </select>
               </label>
               <label className="full-width">
+                Monthly theme
+                <input value={weekForm.theme} onChange={(e) => updateWeekForm("theme", e.target.value)} placeholder="Shown on the Excel schedule" />
+              </label>
+              <label className="full-width">
                 Notes
                 <textarea rows="3" value={weekForm.notes} onChange={(e) => updateWeekForm("notes", e.target.value)} placeholder="Optional weekly notes" />
               </label>
               <button type="submit" className="primary">Save Sabha Week</button>
             </form>
 
-            <AssignmentEditor roles={roles} people={people.filter((person) => person.active)} assignments={assignmentsDraft} onChange={updateAssignment} />
+            <AssignmentEditor
+              roles={roles}
+              people={people.filter((person) => person.active)}
+              assignments={assignmentsDraft}
+              onChange={updateAssignment}
+              attachments={currentWeek?.attachments || []}
+              canAttach={Boolean(currentWeek?.id)}
+              onUpload={handleUploadAttachments}
+              onRemoveAttachment={handleRemoveAttachment}
+              onOpenAttachment={handleOpenAttachment}
+            />
 
             <div className="panel">
               <button type="button" className="collapse-toggle" onClick={() => setShowTemplates((current) => !current)}>
@@ -1241,6 +1376,7 @@ function App() {
                         sabhaDate: week.sabhaDate,
                         sabhaTime: week.sabhaTime,
                         notes: week.notes || "",
+                        theme: week.theme || "",
                         status: week.status
                       });
                       hydrateAssignments(week);
@@ -1280,6 +1416,7 @@ function App() {
                             sabhaDate: week.sabhaDate,
                             sabhaTime: week.sabhaTime,
                             notes: week.notes || "",
+                            theme: week.theme || "",
                             status: week.status
                           });
                           hydrateAssignments(week);
@@ -1293,6 +1430,14 @@ function App() {
                           Send New/Changed
                         </button>
                       </div>
+                      {week.assignments.length > 0 && (
+                        <button type="button" className="ghost" onClick={(event) => {
+                          event.stopPropagation();
+                          handleDownloadSchedule(week);
+                        }}>
+                          Download Excel
+                        </button>
+                      )}
                       <button type="button" className="ghost ghost--danger" onClick={(event) => {
                         event.stopPropagation();
                         handleDeleteWeek(week.id);
@@ -1344,6 +1489,11 @@ function App() {
                     )}
                     <div className="history-actions">
                       <span className="badge badge--outline">{week.assignments.length} assigned</span>
+                      {week.assignments.length > 0 && (
+                        <button type="button" className="ghost" onClick={() => handleDownloadSchedule(week)}>
+                          Download Excel
+                        </button>
+                      )}
                       <button type="button" className="ghost ghost--danger" onClick={() => handleDeleteWeek(week.id)}>
                         Delete
                       </button>
